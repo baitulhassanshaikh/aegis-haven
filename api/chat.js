@@ -102,7 +102,7 @@ export default async function handler(req, res) {
 
     const errors = [];
 
-    // 1. Try Gemini keys with full fallback model list
+    // 1. Try Gemini keys with exact active models
     const rawKeys = [
       ...(process.env.GEMINI_API_KEYS || '').split(','),
       process.env.GEMINI_API_KEY || '',
@@ -111,12 +111,7 @@ export default async function handler(req, res) {
       .filter(Boolean);
 
     const uniqueGeminiKeys = [...new Set(rawKeys)];
-    const geminiModels = [
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-1.5-flash',
-    ];
+    const geminiModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 
     for (const key of uniqueGeminiKeys) {
       for (const model of geminiModels) {
@@ -129,11 +124,10 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. Fallback to Groq with fast, universally available free models
+    // 2. Fallback to Groq (auto-picks first active chat model if needed)
     const groqKey = (process.env.GROQ_API_KEY || '').trim();
-    const groqModels = ['llama-3.1-8b-instant', 'llama3-8b-8192'];
-
     if (groqKey) {
+      const groqModels = ['openai/gpt-oss-20b', 'meta-llama/llama-4-scout-17b-16e-instruct'];
       for (const model of groqModels) {
         try {
           const reply = await callGroq(groqKey, model, recentMessages);

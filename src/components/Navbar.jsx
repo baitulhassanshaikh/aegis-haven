@@ -19,6 +19,7 @@ export default function Navbar() {
   const links = [
     { to: '/', label: 'Home' },
     { to: '/companion', label: 'AI Chat' },
+    { to: '/scanner', label: 'Scanner' },
     { to: '/extension', label: 'Extension' },
     { to: '/report', label: 'Report' },
     { to: '/rules', label: 'Rules' },
@@ -44,7 +45,7 @@ export default function Navbar() {
               <Link
                 key={item.to}
                 to={item.to}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                   active
                     ? 'bg-teal-50 text-teal-700 border border-teal-200'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -58,7 +59,7 @@ export default function Navbar() {
 
         <button
           onClick={quickExit}
-          className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition shrink-0"
+          className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap shadow-sm transition shrink-0 cursor-pointer"
         >
           Quick Exit (ESC)
         </button>

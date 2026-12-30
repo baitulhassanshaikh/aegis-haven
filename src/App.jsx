@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import HomePage from './pages/HomePage';
 import CompanionPage from './pages/CompanionPage';
+import ScannerPage from './pages/ScannerPage';
 import ExtensionPage from './pages/ExtensionPage';
 import ReportPage from './pages/ReportPage';
 import RulesPage from './pages/RulesPage';
@@ -19,6 +20,7 @@ function AppLayout() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/companion" element={<CompanionPage />} />
+        <Route path="/scanner" element={<ScannerPage />} />
         <Route path="/extension" element={<ExtensionPage />} />
         <Route path="/report" element={<ReportPage />} />
         <Route path="/rules" element={<RulesPage />} />

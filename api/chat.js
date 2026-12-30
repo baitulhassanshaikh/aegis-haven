@@ -1,14 +1,3 @@
-export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return res.status(500).json({ error: 'Server API key not configured.' });
-
-  const { history } = req.body || {};
-  if (!Array.isArray(history) || history.length === 0) {
-    return res.status(400).json({ error: 'Missing conversation history.' });
-  }
-
 const SYSTEM_PROMPT = `
 You are the Aegis Haven AI Safety Companion — a calm, supportive, and private digital safety assistant built for youth.
 
@@ -26,28 +15,63 @@ ABOUT AEGIS HAVEN (Explain accurately when asked):
 Be empathetic, practical, and concise. Never ask for real names, home addresses, or passwords.
 `;
 
-  const transcript = history
-    .slice(-10)
-    .map((m) => `${m.role === 'user' ? 'User' : 'Aegis'}: ${m.text}`)
-    .join('\n');
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not set on Vercel.' });
+  }
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `${systemPrompt}\n\n${transcript}\nAegis:` }] }],
-        generationConfig: { maxOutputTokens: 220, temperature: 0.35 },
-      }),
-    });
+    const { message, messages, history } = req.body || {};
+
+    // Support both { message, history } and { messages } formats
+    let contents = [];
+    if (Array.isArray(messages) && messages.length > 0) {
+      contents = messages.map((m) => ({
+        role: m.role === 'assistant' || m.role === 'model' ? 'model' : 'user',
+        parts: [{ text: m.content || m.text || '' }],
+      }));
+    } else {
+      if (Array.isArray(history)) {
+        contents = history.map((m) => ({
+          role: m.role === 'assistant' || m.role === 'model' ? 'model' : 'user',
+          parts: [{ text: m.content || m.text || '' }],
+        }));
+      }
+      if (message) {
+        contents.push({ role: 'user', parts: [{ text: message }] });
+      }
+    }
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents,
+        }),
+      }
+    );
 
     const data = await response.json();
-    if (!response.ok) return res.status(502).json({ error: data?.error?.message || 'AI error' });
+    if (!response.ok) {
+      return res.status(response.status).json({
+        error: data?.error?.message || 'Gemini API error',
+      });
+    }
 
-    const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-    return res.status(200).json({ reply });
-  } catch {
-    return res.status(500).json({ error: 'Failed to connect to AI service.' });
+    const reply =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+      'I am here to help. Could you please share a bit more detail?';
+
+    return res.status(200).json({ reply, text: reply });
+  } catch (err) {
+    return res.status(500).json({ error: 'Server connection failed.' });
   }
 }

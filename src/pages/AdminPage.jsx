@@ -1,113 +1,219 @@
-import { useState, useEffect, useRef } from 'react';
-import {
-  KeyRound,
-  ShieldCheck,
-  MapPin,
-  Clock,
-  AlertTriangle,
-  User,
-  MessageSquare,
-  Send,
-  ImagePlus,
-  CheckCheck,
-  X,
-} from 'lucide-react';
-import {
-  supabase,
-  fetchAllCases,
-  updateCaseStatus,
-  fetchMessages,
-  sendCaseMessage,
-  compressImage,
-} from '../lib/supabase';
+import { useEffect, useState, useRef } from 'react';
+import { supabase } from '../lib/supabase';
 
 export default function AdminPage() {
-  const [unlocked, setUnlocked] = useState(false);
-  const [pass, setPass] = useState('');
-  const [error, setError] = useState('');
-  const [reports, setReports] = useState([]);
-  const [activeCaseId, setActiveCaseId] = useState(null);
+  const [isAuth, setIsAuth] = useState(false);
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  const [cases, setCases] = useState([]);
+  const [selectedCase, setSelectedCase] = useState(null);
+  const [filter, setFilter] = useState('All');
+
   const [messages, setMessages] = useState([]);
   const [replyText, setReplyText] = useState('');
-  const [pendingImg, setPendingImg] = useState(null);
-  const fileRef = useRef(null);
-  const endRef = useRef(null);
+  const [sending, setSending] = useState(false);
+  const chatEndRef = useRef(null);
 
-  // Live cases list
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (password.trim() === 'aegis2026') {
+      setIsAuth(true);
+      setAuthError('');
+    } else {
+      setAuthError('Wrong admin password.');
+    }
+  };
+
+  // Load all cases
+  const fetchCases = async () => {
+    const { data, error } = await supabase
+      .from('cases')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (!error && data) {
+      setCases(data);
+      if (!selectedCase && data.length > 0) {
+        setSelectedCase(data[0]);
+      }
+    }
+  };
+
   useEffect(() => {
-    if (!unlocked) return;
-    fetchAllCases().then(setReports).catch(() => {});
+    if (!isAuth) return;
+    fetchCases();
 
     const channel = supabase
-      .channel('admin-cases')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'cases' }, () => {
-        fetchAllCases().then(setReports).catch(() => {});
-      })
-      .subscribe();
-
-    return () => supabase.removeChannel(channel);
-  }, [unlocked]);
-
-  // Live messages for selected case
-  useEffect(() => {
-    if (!activeCaseId) return;
-    fetchMessages(activeCaseId).then(setMessages).catch(() => {});
-
-    const channel = supabase
-      .channel(`admin-chat-${activeCaseId}`)
+      .channel('admin-cases-live')
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'case_messages', filter: `case_id=eq.${activeCaseId}` },
-        (payload) => {
-          setMessages((prev) => (prev.some((m) => m.id === payload.new.id) ? prev : [...prev, payload.new]));
-        }
+        { event: '*', schema: 'public', table: 'cases' },
+        () => fetchCases()
       )
       .subscribe();
 
     return () => supabase.removeChannel(channel);
-  }, [activeCaseId]);
+  }, [isAuth]);
+
+  // Load messages for selected case
+  useEffect(() => {
+    if (!isAuth || !selectedCase) return;
+
+    const loadMessages = async () => {
+      const { data } = await supabase
+        .from('case_messages')
+        .select('*')
+        .eq('case_code', selectedCase.case_code)
+        .order('created_at', { ascending: true });
+      if (data) setMessages(data);
+    };
+
+    loadMessages();
+
+    const msgChannel = supabase
+      .channel(`admin-chat-${selectedCase.case_code}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'case_messages',
+          filter: `case_code=eq.${selectedCase.case_code}`,
+        },
+        (payload) => {
+          setMessages((prev) => [...prev, payload.new]);
+        }
+      )
+      .subscribe();
+
+    return () => supabase.removeChannel(msgChannel);
+  }, [isAuth, selectedCase?.case_code]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const login = (e) => {
-    e.preventDefault();
-    if (pass === 'aegis2026') {
-      setUnlocked(true);
-      setError('');
-    } else {
-      setError('Invalid access key.');
+  // Update case status
+  const updateStatus = async (caseId, newStatus) => {
+    await supabase.from('cases').update({ status: newStatus }).eq('id', caseId);
+    setCases((prev) =>
+      prev.map((c) => (c.id === caseId ? { ...c, status: newStatus } : c))
+    );
+    if (selectedCase?.id === caseId) {
+      setSelectedCase((prev) => ({ ...prev, status: newStatus }));
     }
   };
 
-  const handlePickImage = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setPendingImg(await compressImage(file));
-    e.target.value = '';
-  };
-
-  const sendOfficerReply = async (e) => {
+  // Send officer reply
+  const sendReply = async (e) => {
     e.preventDefault();
-    if ((!replyText.trim() && !pendingImg) || !activeCaseId) return;
-    await sendCaseMessage(activeCaseId, 'officer', replyText, pendingImg);
+    if (!replyText.trim() || !selectedCase || sending) return;
+    setSending(true);
+    await supabase.from('case_messages').insert([
+      {
+        case_code: selectedCase.case_code,
+        sender: 'officer',
+        message: replyText.trim(),
+      },
+    ]);
     setReplyText('');
-    setPendingImg(null);
+    setSending(false);
   };
 
-  if (!unlocked) {
+  // Analytics calculations
+  const totalCases = cases.length;
+  const activeCases = cases.filter((c) => c.status !== 'Resolved').length;
+  const inactiveCases = cases.filter((c) => c.status === 'Resolved').length;
+  const highRiskCases = cases.filter((c) =>
+    (c.urgency || '').toLowerCase().includes('high')
+  ).length;
+  const avgAge = totalCases
+    ? (
+        cases.reduce((sum, c) => sum + (Number(c.age) || 0), 0) / totalCases
+      ).toFixed(1)
+    : 0;
+
+  const issueCounts = cases.reduce((acc, c) => {
+    const key = c.issue_type || 'Other';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const topIssues = Object.entries(issueCounts).sort((a, b) => b[1] - a[1]);
+
+  // Data Science CSV Export
+  const exportDatasetCSV = () => {
+    const headers = [
+      'case_code',
+      'issue_type',
+      'urgency',
+      'status',
+      'age',
+      'city',
+      'country',
+      'description',
+      'created_at',
+    ];
+    const rows = cases.map((c) =>
+      [
+        c.case_code,
+        c.issue_type,
+        c.urgency,
+        c.status || 'New',
+        c.age,
+        c.city,
+        c.country,
+        (c.description || '').replace(/"/g, '""'),
+        c.created_at,
+      ]
+        .map((val) => `"${val ?? ''}"`)
+        .join(',')
+    );
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `aegis_scam_dataset_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredCases = cases.filter((c) => {
+    if (filter === 'Active') return c.status !== 'Resolved';
+    if (filter === 'Resolved') return c.status === 'Resolved';
+    return true;
+  });
+
+  // Login Screen
+  if (!isAuth) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] bg-slate-50/70 flex items-center justify-center px-4 pb-20">
-        <form onSubmit={login} className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-7 shadow-sm">
-          <div className="w-11 h-11 rounded-xl bg-slate-950 text-teal-400 flex items-center justify-center mb-4">
-            <KeyRound className="w-5 h-5" />
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+        <form
+          onSubmit={handleLogin}
+          className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl"
+        >
+          <div className="flex items-center gap-3">
+            <img src="/logo.png" alt="Aegis" className="w-9 h-9 rounded-lg" />
+            <div>
+              <h1 className="text-white font-bold text-lg">Aegis Command Center</h1>
+              <p className="text-xs text-slate-400">Restricted Officer Access</p>
+            </div>
           </div>
-          <h1 className="text-lg font-extrabold text-slate-950 mb-1">Officer Portal</h1>
-          <p className="text-xs text-slate-500 mb-5">Authorized safety personnel only.</p>
-          <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="Enter access password" className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 mb-2" />
-          {error && <p className="text-xs text-rose-600 mb-2">{error}</p>}
-          <button type="submit" className="w-full mt-2 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer">
+
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Enter admin password"
+            className="w-full px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-sm focus:outline-none focus:border-teal-500"
+          />
+          {authError && <p className="text-xs text-rose-400">{authError}</p>}
+
+          <button
+            type="submit"
+            className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-lg text-sm transition"
+          >
             Unlock Dashboard
           </button>
         </form>
@@ -116,125 +222,244 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-slate-50/70 py-8 px-4 pb-24">
-      <div className="max-w-6xl mx-auto">
-        <div className="mb-6">
-          <h1 className="text-2xl font-extrabold text-slate-950 tracking-tight flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-teal-600" />
-            Live Officer Dashboard
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">{reports.length} live case(s) in database</p>
+    <div className="min-h-screen bg-slate-50">
+      {/* Standalone Admin Topbar */}
+      <header className="bg-slate-900 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow">
+        <div className="flex items-center gap-3">
+          <img src="/logo.png" alt="Aegis" className="w-8 h-8 rounded" />
+          <div>
+            <h1 className="text-lg font-bold tracking-tight">Aegis Command Center</h1>
+            <p className="text-xs text-slate-400">
+              Officer Operations & Threat Intelligence
+            </p>
+          </div>
         </div>
 
-        <div className="grid lg:grid-cols-12 gap-5">
-          {/* Left: Cases List */}
-          <div className="lg:col-span-5 space-y-3 max-h-[75vh] overflow-y-auto pr-1">
-            {reports.length === 0 ? (
-              <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-sm text-slate-500">
-                No reports yet.
-              </div>
-            ) : (
-              reports.map((r) => (
-                <div
-                  key={r.id}
-                  onClick={() => setActiveCaseId(r.id)}
-                  className={`bg-white border rounded-2xl p-4 cursor-pointer transition ${
-                    activeCaseId === r.id ? 'border-teal-500 ring-2 ring-teal-500/15' : 'border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-950 text-teal-400">{r.id}</span>
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${r.severity === 'HIGH RISK' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>
-                        <AlertTriangle className="w-2.5 h-2.5" /> {r.severity}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={exportDatasetCSV}
+            className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold rounded-lg transition"
+          >
+            Export CSV (Data Science)
+          </button>
+          <button
+            onClick={() => setIsAuth(false)}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm rounded-lg transition"
+          >
+            Lock Panel
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto p-6 space-y-6">
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase">Total Cases</p>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1">{totalCases}</p>
+            <p className="text-xs text-slate-400 mt-1">Avg Student Age: {avgAge} yrs</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-teal-200 shadow-sm">
+            <p className="text-xs font-medium text-teal-600 uppercase">Active Cases</p>
+            <p className="text-2xl font-extrabold text-teal-700 mt-1">{activeCases}</p>
+            <p className="text-xs text-slate-400 mt-1">New / In Progress</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase">
+              Inactive / Resolved
+            </p>
+            <p className="text-2xl font-extrabold text-slate-700 mt-1">{inactiveCases}</p>
+            <p className="text-xs text-slate-400 mt-1">Closed cases</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-rose-200 shadow-sm">
+            <p className="text-xs font-medium text-rose-600 uppercase">
+              High Risk Alerts
+            </p>
+            <p className="text-2xl font-extrabold text-rose-700 mt-1">{highRiskCases}</p>
+            <p className="text-xs text-slate-400 mt-1">Immediate attention</p>
+          </div>
+        </div>
+
+        {/* Scam & Threat Pattern Breakdown */}
+        {topIssues.length > 0 && (
+          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <h2 className="text-sm font-bold text-slate-800 mb-3">
+              Scam & Threat Patterns (Dataset Overview)
+            </h2>
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
+              {topIssues.map(([issue, count]) => {
+                const pct = Math.round((count / totalCases) * 100);
+                return (
+                  <div key={issue} className="space-y-1">
+                    <div className="flex justify-between text-xs font-medium text-slate-700">
+                      <span>{issue}</span>
+                      <span>
+                        {count} ({pct}%)
                       </span>
                     </div>
-                    <select
-                      value={r.status}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => updateCaseStatus(r.id, e.target.value)}
-                      className="text-[11px] font-semibold border border-slate-300 rounded-lg px-2 py-1 bg-slate-50"
-                    >
-                      <option>New</option>
-                      <option>Reviewing</option>
-                      <option>Resolved</option>
-                    </select>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-teal-600 rounded-full"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
-                  <p className="text-xs font-semibold text-slate-700 mb-1">{r.category}</p>
-                  <p className="text-xs text-slate-600 line-clamp-2 mb-2.5">{r.summary}</p>
+        {/* Cases List + Live Chat */}
+        <div className="grid lg:grid-cols-12 gap-6">
+          {/* Left: Cases */}
+          <div className="lg:col-span-5 space-y-3">
+            <div className="flex items-center gap-2">
+              {['All', 'Active', 'Resolved'].map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setFilter(tab)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    filter === tab
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
-                    <span className="inline-flex items-center gap-1"><User className="w-3 h-3" /> {r.name} (Age {r.age})</span>
-                    <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" /> {r.city}, {r.country}</span>
-                    <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+            <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
+              {filteredCases.map((c) => {
+                const isSelected = selectedCase?.id === c.id;
+                const isHigh = (c.urgency || '').toLowerCase().includes('high');
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => setSelectedCase(c)}
+                    className={`p-4 rounded-xl bg-white border cursor-pointer transition ${
+                      isSelected
+                        ? 'border-teal-500 ring-2 ring-teal-500/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 bg-slate-900 text-teal-400 text-xs font-mono font-bold rounded">
+                          {c.case_code}
+                        </span>
+                        {isHigh && (
+                          <span className="px-2 py-0.5 bg-rose-50 text-rose-600 text-xs font-bold rounded">
+                            HIGH RISK
+                          </span>
+                        )}
+                      </div>
+
+                      <select
+                        value={c.status || 'New'}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateStatus(c.id, e.target.value)}
+                        className="text-xs border border-slate-200 rounded-md px-2 py-1 bg-slate-50 font-medium"
+                      >
+                        <option value="New">New</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Resolved">Resolved</option>
+                      </select>
+                    </div>
+
+                    <p className="font-bold text-slate-900 text-sm mt-2">
+                      {c.issue_type}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">
+                      {c.description}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-3">
+                      <span>
+                        {c.name} (Age {c.age})
+                      </span>
+                      <span>
+                        {c.city}, {c.country}
+                      </span>
+                    </div>
                   </div>
+                );
+              })}
+
+              {filteredCases.length === 0 && (
+                <div className="p-6 text-center text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
+                  No cases in this filter.
                 </div>
-              ))
-            )}
+              )}
+            </div>
           </div>
 
-          {/* Right: Live WhatsApp-Style Chat Panel */}
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col h-[75vh]">
-            {!activeCaseId ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-sm p-8 text-center">
-                <MessageSquare className="w-10 h-10 mb-2 opacity-40" />
-                Select a case on the left to open live chat.
+          {/* Right: Live WhatsApp-style Chat */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[580px] overflow-hidden">
+            <div className="bg-teal-800 text-white px-5 py-3.5 flex items-center justify-between">
+              <div className="font-bold text-sm">
+                {selectedCase
+                  ? `Live Chat • ${selectedCase.case_code}`
+                  : 'Select a case to chat'}
               </div>
-            ) : (
-              <>
-                <div className="bg-teal-700 text-white px-4 py-3 flex items-center justify-between">
-                  <div className="font-bold text-sm">Live Chat • {activeCaseId}</div>
-                  <span className="text-[11px] text-teal-100">Realtime connected</span>
-                </div>
+              <span className="text-xs text-teal-200">Realtime connected</span>
+            </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#efeae2]">
-                  {messages.map((m) => {
-                    const isOfficer = m.sender === 'officer';
-                    const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                    return (
-                      <div key={m.id} className={`flex ${isOfficer ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`max-w-[78%] rounded-xl px-3 py-2 shadow-xs text-sm ${isOfficer ? 'bg-[#d9fdd3] text-slate-900 rounded-tr-none' : 'bg-white text-slate-900 rounded-tl-none'}`}>
-                          {m.image_data && (
-                            <a href={m.image_data} target="_blank" rel="noreferrer">
-                              <img src={m.image_data} alt="Attachment" className="rounded-lg max-h-60 object-cover mb-1.5 border border-black/10" />
-                            </a>
-                          )}
-                          {m.text && <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>}
-                          <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-slate-500">
-                            <span>{time}</span>
-                            {isOfficer && <CheckCheck className="w-3.5 h-3.5 text-sky-500" />}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <div ref={endRef} />
-                </div>
-
-                {pendingImg && (
-                  <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center gap-3">
-                    <img src={pendingImg} alt="Preview" className="w-12 h-12 rounded-lg object-cover border border-slate-300" />
-                    <span className="text-xs text-slate-600 flex-1">Image ready</span>
-                    <button onClick={() => setPendingImg(null)} className="p-1 text-slate-500 hover:text-rose-600 cursor-pointer"><X className="w-4 h-4" /></button>
+            <div className="flex-1 p-4 overflow-y-auto bg-[#EFEAE2] space-y-2.5">
+              {messages.map((m) => {
+                const isOfficer = m.sender === 'officer';
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex ${isOfficer ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[78%] px-3.5 py-2 rounded-xl text-sm shadow-sm ${
+                        isOfficer
+                          ? 'bg-[#D9FDD3] text-slate-900 rounded-tr-none'
+                          : 'bg-white text-slate-900 rounded-tl-none'
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap">{m.message}</p>
+                      <p className="text-[10px] text-slate-400 text-right mt-1">
+                        {new Date(m.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
                   </div>
-                )}
+                );
+              })}
+              <div ref={chatEndRef} />
+            </div>
 
-                <form onSubmit={sendOfficerReply} className="p-3 bg-[#f0f2f5] border-t border-slate-200 flex items-center gap-2">
-                  <input ref={fileRef} type="file" accept="image/*" onChange={handlePickImage} className="hidden" />
-                  <button type="button" onClick={() => fileRef.current?.click()} className="p-2.5 rounded-full bg-white text-slate-600 hover:text-teal-700 border border-slate-200 cursor-pointer">
-                    <ImagePlus className="w-5 h-5" />
-                  </button>
-                  <input type="text" value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Type officer reply..." className="flex-1 px-4 py-2.5 text-sm rounded-full border border-slate-300 bg-white focus:outline-none focus:border-teal-600" />
-                  <button type="submit" className="p-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white cursor-pointer">
-                    <Send className="w-5 h-5" />
-                  </button>
-                </form>
-              </>
-            )}
+            <form
+              onSubmit={sendReply}
+              className="p-3 bg-slate-100 border-t border-slate-200 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder="Type officer reply..."
+                disabled={!selectedCase}
+                className="flex-1 px-4 py-2.5 rounded-full bg-white border border-slate-300 text-sm focus:outline-none focus:border-teal-600"
+              />
+              <button
+                type="submit"
+                disabled={!selectedCase || sending}
+                className="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold transition disabled:opacity-50"
+              >
+                Send
+              </button>
+            </form>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

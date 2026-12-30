@@ -32,7 +32,10 @@ async function callGemini(apiKey, model, prompt) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2 },
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+        },
       }),
     }
   );
@@ -52,11 +55,12 @@ async function callGroq(groqKey, model, prompt) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${groqKey}`,
     },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.2,
-    }),
+  body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.2,
+        max_tokens: 2048,
+      }),
   });
   const data = await response.json();
   if (!response.ok) {

@@ -10,6 +10,8 @@ import {
   Search,
   ImagePlus,
   X,
+  Clock,
+  Trash2,
 } from 'lucide-react';
 import {
   supabase,
@@ -19,6 +21,17 @@ import {
   sendCaseMessage,
   compressImage,
 } from '../lib/supabase';
+
+const SAVED_CASES_KEY = 'aegis_saved_cases_v1';
+
+function loadSavedCases() {
+  try {
+    const raw = localStorage.getItem(SAVED_CASES_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function ReportPage() {
   const [tab, setTab] = useState('new');
@@ -32,6 +45,7 @@ export default function ReportPage() {
     summary: '',
   });
 
+  const [savedCases, setSavedCases] = useState(loadSavedCases);
   const [activeCase, setActiveCase] = useState(null);
   const [messages, setMessages] = useState([]);
   const [lookupId, setLookupId] = useState('');
@@ -44,11 +58,43 @@ export default function ReportPage() {
   const endRef = useRef(null);
   const fileRef = useRef(null);
 
-  // Live Realtime Subscription (zero reload!)
+  const rememberCase = (caseObj) => {
+    if (!caseObj?.id) return;
+    setSavedCases((prev) => {
+      const filtered = prev.filter((c) => c.id !== caseObj.id);
+      const updated = [
+        {
+          id: caseObj.id,
+          category: caseObj.category || caseObj.issue_type || 'Incident Report',
+          savedAt: new Date().toISOString(),
+        },
+        ...filtered,
+      ].slice(0, 10);
+      try {
+        localStorage.setItem(SAVED_CASES_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  };
+
+  const removeSavedCase = (idToRemove) => {
+    setSavedCases((prev) => {
+      const updated = prev.filter((c) => c.id !== idToRemove);
+      try {
+        localStorage.setItem(SAVED_CASES_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  };
+
+  // Live Realtime + 4s Fallback Sync
   useEffect(() => {
     if (!activeCase) return;
 
-    fetchMessages(activeCase.id).then(setMessages).catch(() => {});
+    const load = () => fetchMessages(activeCase.id).then(setMessages).catch(() => {});
+    load();
+
+    const interval = setInterval(load, 4000);
 
     const channel = supabase
       .channel(`chat-${activeCase.id}`)
@@ -62,6 +108,7 @@ export default function ReportPage() {
       .subscribe();
 
     return () => {
+      clearInterval(interval);
       supabase.removeChannel(channel);
     };
   }, [activeCase]);
@@ -75,8 +122,17 @@ export default function ReportPage() {
     setSubmitting(true);
     try {
       const created = await createCase(form);
+      rememberCase(created);
       setActiveCase(created);
-      setForm({ name: '', age: '', category: 'Blackmail / Threats', severity: 'HIGH RISK', city: '', country: 'Pakistan', summary: '' });
+      setForm({
+        name: '',
+        age: '',
+        category: 'Blackmail / Threats',
+        severity: 'HIGH RISK',
+        city: '',
+        country: 'Pakistan',
+        summary: '',
+      });
     } catch (err) {
       alert('Database error: ' + err.message);
     } finally {
@@ -84,19 +140,26 @@ export default function ReportPage() {
     }
   };
 
-  const handleLookup = async (e) => {
-    e.preventDefault();
+  const openCaseById = async (idToOpen) => {
+    const cleanId = (idToOpen || '').trim().toUpperCase();
+    if (!cleanId) return;
     setLookupError('');
     try {
-      const found = await fetchCaseById(lookupId);
+      const found = await fetchCaseById(cleanId);
       if (!found) {
-        setLookupError('Case ID nahi mila. Sahi ID likhein (e.g. AEG-1234).');
+        setLookupError('Case ID not found. Please check the ID (e.g. AEG-1234).');
         return;
       }
+      rememberCase(found);
       setActiveCase(found);
     } catch {
-      setLookupError('Connection error. Internet ya Supabase keys check karein.');
+      setLookupError('Connection error. Please check your internet and try again.');
     }
+  };
+
+  const handleLookup = async (e) => {
+    e.preventDefault();
+    await openCaseById(lookupId);
   };
 
   const handlePickImage = async (e) => {
@@ -112,9 +175,13 @@ export default function ReportPage() {
     if ((!chatInput.trim() && !pendingImg) || !activeCase || sending) return;
     setSending(true);
     try {
-      await sendCaseMessage(activeCase.id, 'youth', chatInput, pendingImg);
+      await sendCaseMessage(activeCase.id, 'youth', chatInput.trim(), pendingImg);
       setChatInput('');
       setPendingImg(null);
+      const fresh = await fetchMessages(activeCase.id);
+      setMessages(fresh);
+    } catch (err) {
+      alert('Could not send message: ' + err.message);
     } finally {
       setSending(false);
     }
@@ -140,7 +207,7 @@ export default function ReportPage() {
                 </div>
                 <div className="text-[11px] text-teal-100 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  Live Private Chat • Status: {activeCase.status}
+                  Live Private Chat • Status: {activeCase.status || 'New'}
                 </div>
               </div>
             </div>
@@ -168,6 +235,11 @@ export default function ReportPage() {
 
           {/* WhatsApp Chat Wallpaper Area */}
           <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#efeae2]">
+            {messages.length === 0 && (
+              <div className="text-center text-xs text-slate-500 bg-white/80 rounded-xl px-4 py-2.5 max-w-md mx-auto shadow-xs">
+                Your Case ID <span className="font-mono font-bold text-slate-800">{activeCase.id}</span> is saved on this device. Send a message below to chat with a safety officer.
+              </div>
+            )}
             {messages.map((m) => {
               const isMe = m.sender === 'youth';
               const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -250,7 +322,7 @@ export default function ReportPage() {
           </div>
           <h1 className="text-2xl font-extrabold text-slate-950 tracking-tight">Incident Report</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Submit a new report or enter your Case ID from any device to continue chatting live with a safety officer.
+            Submit a new report or enter your Case ID to continue chatting live with a safety officer.
           </p>
         </div>
 
@@ -270,30 +342,84 @@ export default function ReportPage() {
             }`}
           >
             <Search className="w-3.5 h-3.5" /> Open Existing Case Chat
+            {savedCases.length > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-teal-500 text-white">
+                {savedCases.length}
+              </span>
+            )}
           </button>
         </div>
 
         {tab === 'track' ? (
-          <form onSubmit={handleLookup} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <label className="block">
-              <span className="text-xs font-semibold text-slate-700">Enter Your Case ID *</span>
-              <input
-                type="text"
-                required
-                value={lookupId}
-                onChange={(e) => setLookupId(e.target.value)}
-                placeholder="e.g. AEG-4821"
-                className="mt-1.5 w-full px-3.5 py-2.5 text-sm font-mono uppercase rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500"
-              />
-            </label>
-            {lookupError && <p className="text-xs text-rose-600">{lookupError}</p>}
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
-            >
-              Open Live Chat
-            </button>
-          </form>
+          <div className="space-y-4">
+            <form onSubmit={handleLookup} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Enter Your Case ID *</span>
+                <input
+                  type="text"
+                  required
+                  value={lookupId}
+                  onChange={(e) => setLookupId(e.target.value)}
+                  placeholder="e.g. AEG-4821"
+                  className="mt-1.5 w-full px-3.5 py-2.5 text-sm font-mono uppercase rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500"
+                />
+              </label>
+              {lookupError && <p className="text-xs text-rose-600">{lookupError}</p>}
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                Open Live Chat
+              </button>
+            </form>
+
+            {/* Auto-Saved Recent Cases on This Device */}
+            {savedCases.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Clock className="w-3.5 h-3.5 text-teal-600" />
+                  Your Recent Cases on This Device (1-Click Open)
+                </div>
+                <div className="space-y-2">
+                  {savedCases.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-teal-400 transition"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openCaseById(c.id)}
+                        className="flex-1 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-900 text-teal-400">
+                            {c.id}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-800">{c.category}</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeSavedCase(c.id)}
+                        title="Remove from this device"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500 px-1">
+              Forgot your Case ID on a new device? Because Aegis Haven is 100% anonymous and never collects emails or phone numbers, lost IDs cannot be recovered — simply submit a{' '}
+              <button type="button" onClick={() => setTab('new')} className="text-teal-700 font-semibold underline cursor-pointer">
+                New Report
+              </button>
+              .
+            </p>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 md:p-7 shadow-sm space-y-5">
             <div className="grid sm:grid-cols-2 gap-4">

@@ -62,6 +62,56 @@ export default function ReportPage() {
   const endRef = useRef(null);
   const fileRef = useRef(null);
 
+  // Auto-fill form when opened from Aegis Firewall Extension (#evidence=...)
+  useEffect(() => {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#evidence=')) return;
+
+    try {
+      const encoded = hash.replace('#evidence=', '');
+      const decoded = decodeURIComponent(escape(atob(encoded)));
+      const ev = JSON.parse(decoded);
+
+      const catLower = String(ev.category || '').toLowerCase();
+      let mappedCategory = 'Blackmail / Threats';
+      if (catLower.includes('scam') || catLower.includes('otp') || catLower.includes('financial')) {
+        mappedCategory = 'Online Scam / OTP Fraud';
+      } else if (catLower.includes('groom') || catLower.includes('meetup') || catLower.includes('manipulation')) {
+        mappedCategory = 'Unsafe Meetup / Stranger';
+      } else if (catLower.includes('harass') || catLower.includes('bully')) {
+        mappedCategory = 'Harassment / Bullying';
+      } else if (catLower.includes('photo') || catLower.includes('leak') || catLower.includes('privacy')) {
+        mappedCategory = 'Privacy / Photo Leak';
+      }
+
+      const mappedSeverity = Number(ev.risk_score) >= 65 ? 'HIGH RISK' : 'CAUTION';
+
+      const summaryText = [
+        `[Auto-Captured by Aegis Firewall Extension]`,
+        `Platform: ${ev.platform || 'Unknown'}`,
+        `Suspect Profile / Account: ${ev.profile_name || 'Not visible'}`,
+        `Profile URL: ${ev.profile_url || 'Not available'}`,
+        `Chat URL: ${ev.url || 'N/A'}`,
+        `Detected At: ${ev.timestamp || new Date().toUTCString()}`,
+        `AI Risk Assessment: ${ev.category || 'Suspicious Activity'} (${ev.risk_score || 0}% Risk)`,
+        `AI Reason: ${ev.reason || 'Suspicious conversation pattern detected.'}`,
+        `Flagged Messages:\n${(ev.messages || []).map((m, i) => `${i + 1}. ${m}`).join('\n')}`,
+      ].join('\n\n');
+
+      setTab('new');
+      setForm((prev) => ({
+        ...prev,
+        category: mappedCategory,
+        severity: mappedSeverity,
+        summary: summaryText,
+      }));
+
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      // Ignore malformed hash
+    }
+  }, []);
+
   const rememberCase = (caseObj) => {
     if (!caseObj?.id) return;
     setLookupId(caseObj.id);
@@ -194,7 +244,8 @@ export default function ReportPage() {
       setSending(false);
     }
   };
-const handleTriggerSOS = async () => {
+
+  const handleTriggerSOS = async () => {
     if (!activeCase || sending) return;
     setSending(true);
     try {
@@ -215,12 +266,12 @@ const handleTriggerSOS = async () => {
       setSending(false);
     }
   };
+
   // WhatsApp-Style Live Chat View
   if (activeCase) {
     return (
       <div className="min-h-[calc(100vh-4rem)] bg-slate-100 py-5 px-3 pb-24">
         <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden flex flex-col h-[76vh]">
-          {/* WhatsApp-style Top Bar */}
           <div className="bg-teal-700 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center font-bold text-sm">
@@ -250,14 +301,14 @@ const handleTriggerSOS = async () => {
                 Legal Draft
               </button>
               <button
-  type="button"
-  onClick={handleTriggerSOS}
-  disabled={sending}
-  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold animate-pulse cursor-pointer disabled:opacity-50"
->
-  <Siren className="w-3.5 h-3.5" />
-  SOS
-</button>
+                type="button"
+                onClick={handleTriggerSOS}
+                disabled={sending}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold animate-pulse cursor-pointer disabled:opacity-50"
+              >
+                <Siren className="w-3.5 h-3.5" />
+                SOS
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -280,7 +331,6 @@ const handleTriggerSOS = async () => {
             </div>
           </div>
 
-          {/* WhatsApp Chat Wallpaper Area */}
           <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#efeae2]">
             {messages.length === 0 && (
               <div className="text-center text-xs text-slate-500 bg-white/80 rounded-xl px-4 py-2.5 max-w-md mx-auto shadow-xs">
@@ -318,7 +368,6 @@ const handleTriggerSOS = async () => {
             <div ref={endRef} />
           </div>
 
-          {/* Image Preview Bar */}
           {pendingImg && (
             <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center gap-3">
               <img src={pendingImg} alt="Preview" className="w-12 h-12 rounded-lg object-cover border border-slate-300" />
@@ -329,7 +378,6 @@ const handleTriggerSOS = async () => {
             </div>
           )}
 
-          {/* Input Bar */}
           <form onSubmit={handleSendChat} className="p-3 bg-[#f0f2f5] border-t border-slate-200 flex items-center gap-2">
             <input ref={fileRef} type="file" accept="image/*" onChange={handlePickImage} className="hidden" />
             <button
@@ -429,7 +477,6 @@ const handleTriggerSOS = async () => {
               </button>
             </form>
 
-            {/* Auto-Saved Recent Cases on This Device */}
             {savedCases.length > 0 && (
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">

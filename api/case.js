@@ -26,13 +26,13 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { action } = req.body;
+  const { action } = req.body || {};
 
   try {
     // --- USER: CREATE CASE ---
     if (action === 'create') {
       const { name, age, issue_type, urgency, city, country, description } = req.body;
-      const case_code = generateSmartCode({ country, age, city, description });
+      const case_id = generateSmartCode({ country, age, city, description });
       const device_token = crypto.randomBytes(16).toString('hex');
       const device_token_hash = hashToken(device_token);
 
@@ -40,14 +40,14 @@ export default async function handler(req, res) {
         .from('cases')
         .insert([
           {
-            case_code,
+            id: case_id,
             name,
             age,
-            issue_type,
-            urgency,
+            category: issue_type,
+            severity: urgency,
             city,
             country,
-            description,
+            summary: description,
             status: 'New',
             device_token_hash,
           },
@@ -59,26 +59,27 @@ export default async function handler(req, res) {
 
       await supabase.from('case_messages').insert([
         {
-          case_code,
+          case_id,
           sender: 'officer',
-          message: `Case ${case_code} is open and locked to this device. You can safely share more details here.`,
+          text: `Case ${case_id} is now open. You can safely share more details or screenshots here.`,
         },
       ]);
 
-      return res.status(200).json({ case_code, device_token, caseData: data });
+      return res.status(200).json({ case_code: case_id, case_id, device_token, caseData: data });
     }
 
     // --- USER: GET MESSAGES ---
     if (action === 'get_messages') {
-      const { case_code, device_token } = req.body;
-      if (!case_code || !device_token) {
+      const caseId = req.body.case_id || req.body.case_code;
+      const { device_token } = req.body;
+      if (!caseId || !device_token) {
         return res.status(403).json({ error: 'Device authentication required.' });
       }
 
       const { data: caseRow } = await supabase
         .from('cases')
-        .select('case_code, device_token_hash, status')
-        .eq('case_code', case_code)
+        .select('id, device_token_hash, status')
+        .eq('id', caseId)
         .single();
 
       if (!caseRow || caseRow.device_token_hash !== hashToken(device_token)) {
@@ -88,7 +89,7 @@ export default async function handler(req, res) {
       const { data: messages } = await supabase
         .from('case_messages')
         .select('*')
-        .eq('case_code', case_code)
+        .eq('case_id', caseId)
         .order('created_at', { ascending: true });
 
       return res.status(200).json({ messages: messages || [], status: caseRow.status });
@@ -96,11 +97,14 @@ export default async function handler(req, res) {
 
     // --- USER: SEND MESSAGE ---
     if (action === 'send_message') {
-      const { case_code, device_token, message } = req.body;
+      const caseId = req.body.case_id || req.body.case_code;
+      const text = req.body.text || req.body.message;
+      const { device_token } = req.body;
+
       const { data: caseRow } = await supabase
         .from('cases')
         .select('device_token_hash')
-        .eq('case_code', case_code)
+        .eq('id', caseId)
         .single();
 
       if (!caseRow || caseRow.device_token_hash !== hashToken(device_token)) {
@@ -109,7 +113,7 @@ export default async function handler(req, res) {
 
       const { data, error } = await supabase
         .from('case_messages')
-        .insert([{ case_code, sender: 'user', message }])
+        .insert([{ case_id: caseId, sender: 'youth', text }])
         .select()
         .single();
 
@@ -118,7 +122,7 @@ export default async function handler(req, res) {
     }
 
     // --- ADMIN ACTIONS (Verified via Vercel Secret Env) ---
-    if (action.startsWith('admin_')) {
+    if (action && action.startsWith('admin_')) {
       const serverPass = process.env.ADMIN_PASSWORD;
       if (!serverPass || req.body.admin_password !== serverPass) {
         return res.status(401).json({ error: 'Invalid admin password.' });
@@ -138,22 +142,26 @@ export default async function handler(req, res) {
       }
 
       if (action === 'admin_get_messages') {
-        const { data } = await supabase
+        const caseId = req.body.case_id || req.body.case_code;
+        const { data, error } = await supabase
           .from('case_messages')
           .select('*')
-          .eq('case_code', req.body.case_code)
+          .eq('case_id', caseId)
           .order('created_at', { ascending: true });
+        if (error) return res.status(400).json({ error: error.message });
         return res.status(200).json({ messages: data || [] });
       }
 
       if (action === 'admin_send_message') {
+        const caseId = req.body.case_id || req.body.case_code;
+        const text = req.body.text || req.body.message;
         const { data, error } = await supabase
           .from('case_messages')
           .insert([
             {
-              case_code: req.body.case_code,
+              case_id: caseId,
               sender: 'officer',
-              message: req.body.message,
+              text,
             },
           ])
           .select()
@@ -163,10 +171,11 @@ export default async function handler(req, res) {
       }
 
       if (action === 'admin_update_status') {
+        const caseId = req.body.id || req.body.case_id;
         const { error } = await supabase
           .from('cases')
           .update({ status: req.body.status })
-          .eq('id', req.body.id);
+          .eq('id', caseId);
         if (error) return res.status(400).json({ error: error.message });
         return res.status(200).json({ success: true });
       }

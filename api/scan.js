@@ -206,17 +206,15 @@ const BRAND_DOMAINS = {
   udemy: ['udemy.com'],
 };
 
-// Brands where fuzzy edit-distance could collide with normal English words
 const NO_FUZZY_BRANDS = new Set([
   'apple', 'signal', 'steam', 'chase', 'stripe', 'slack', 'notion',
   'wise', 'zoom', 'office', 'ledger', 'phantom', 'exodus', 'threads',
   'messenger', 'claude', 'gemini', 'blockchain', 'android', 'proton',
   'canva', 'figma', 'adobe', 'udemy', 'quora', 'twitch', 'reddit',
   'vercel', 'netlify', 'bykea', 'careem', 'zameen', 'daraz', 'temu',
-  'shein', 'ebay', 'paypal', // paypal uses repeat/leet + len 6 handled separately
+  'shein', 'ebay',
 ]);
 
-// Distinctive multi-char brands safe to detect when concatenated inside a larger domain label
 const SUBSTRING_BRANDS = new Set([
   'freelancer', 'upwork', 'fiverr', 'easypaisa', 'jazzcash', 'sadapay',
   'nayapay', 'payoneer', 'paypal', 'whatsapp', 'instagram', 'facebook',
@@ -234,9 +232,6 @@ const SUBSTRING_BRANDS = new Set([
   'behance', 'dribbble', 'mcbislamic', 'ubldigital',
 ]);
 
-// Re-enable distance-1 fuzzy check for paypal (safe: 6 letters, no common word collisions)
-NO_FUZZY_BRANDS.delete('paypal');
-
 const LURE_KEYWORDS = [
   'login', 'signin', 'verify', 'verification', 'otp', 'password',
   'reset', 'secure', 'update', 'claim', 'prize', 'reward',
@@ -252,15 +247,12 @@ const REDIRECT_PARAM_NAMES = new Set([
 ]);
 
 const UNICODE_CONFUSABLES = {
-  // Cyrillic lookalikes
   'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y',
   'х': 'x', 'і': 'i', 'ї': 'i', 'ӏ': 'l', 'ј': 'j', 'ѕ': 's',
   'ԁ': 'd', 'ԛ': 'q', 'ԝ': 'w', 'һ': 'h', 'к': 'k', 'м': 'm',
   'т': 't', 'в': 'b', 'п': 'n', 'г': 'r',
-  // Greek lookalikes
   'α': 'a', 'ε': 'e', 'ο': 'o', 'ρ': 'p', 'ν': 'v', 'τ': 't',
   'ι': 'i', 'κ': 'k', 'μ': 'm', 'χ': 'x', 'υ': 'u', 'β': 'b',
-  // Latin accents common in spoofed domains
   'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a',
   'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
   'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ı': 'i',
@@ -385,7 +377,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
     (t) => t && t !== 'www' && t !== 'm' && t !== 'app' && t !== 'web'
   );
 
-  // Check if the registrable domain itself legitimately belongs to a known brand
   let officialBrandMatched = null;
   for (const [brand, allowed] of Object.entries(BRAND_DOMAINS)) {
     if (!isSharedHost && isOfficialDomain(parsedHostname, allowed)) {
@@ -402,12 +393,11 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
   };
 
   for (const [brand, allowed] of Object.entries(BRAND_DOMAINS)) {
-    // Skip checking a brand against its own verified official domain
-    if (isOfficialDomain(parsedHostname, allowed) && !isSharedHost) {
-      continue;
-    }
-    // On shared hosting (e.g. vercel.app), skip flagging the host name itself
-    if (isSharedHost && (brand === 'vercel' || brand === 'netlify' || brand === 'github' || brand === 'wordpress' || brand === 'firebase' || brand === 'notion')) {
+    if (isOfficialDomain(parsedHostname, allowed) && !isSharedHost) continue;
+    if (
+      isSharedHost &&
+      ['vercel', 'netlify', 'github', 'wordpress', 'firebase', 'notion'].includes(brand)
+    ) {
       continue;
     }
 
@@ -415,7 +405,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
     const collapsedBrand = collapseRepeats(brand);
     const hasNonAsciiInHost = /[^\x00-\x7f]/.test(rawHostname);
 
-    // 1. Token-level checks (exact, homoglyph/leet, repeat-collapse, fuzzy)
     for (const token of allTokens) {
       if (token.length < 3) continue;
 
@@ -425,7 +414,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
       const tokenAltI = mapUnicodeAndLeetAltI(token);
       const tokenCollapsed = collapseRepeats(tokenClean);
 
-      // Exact brand name on non-official domain
       if (token === brand) {
         setBest({
           brand,
@@ -442,7 +430,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
         continue;
       }
 
-      // Unicode homograph or leetspeak/digraph exact match (e.g. frееlancer, paypa1, rnicrosoft)
       if (
         tokenClean === brand ||
         tokenDigraph === brand ||
@@ -461,7 +448,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
         continue;
       }
 
-      // Repeated/dropped letter skeleton match (e.g. freeelancer -> frelancer === freelancer -> frelancer)
       if (brand.length >= 5 && tokenCollapsed === collapsedBrand && token !== brand) {
         setBest({
           brand,
@@ -474,7 +460,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
         continue;
       }
 
-      // Fuzzy Damerau-Levenshtein match (catches swapped, missing, extra, or substituted letters)
       if (brand.length >= 6 && !NO_FUZZY_BRANDS.has(brand) && token.length >= 5) {
         const maxDist = brand.length >= 8 ? 2 : 1;
         const dist = damerauLevenshtein(tokenClean, brand);
@@ -491,7 +476,6 @@ function detectBrandImpersonation(rawHostname, parsedHostname) {
       }
     }
 
-    // 2. Concatenated domain check (e.g. freeelancerlogin.com, easypaisaclaim.net)
     if (SUBSTRING_BRANDS.has(brand)) {
       const sldClean = mapUnicodeAndLeet(sld, false).replace(/[-_]/g, '');
       const sldCollapsed = collapseRepeats(sldClean);
@@ -610,7 +594,6 @@ function analyzeUrlHeuristics(rawInput) {
     score += brandCheck.impersonation.score;
     flags.push(brandCheck.impersonation.reason);
 
-    // Extra flag for "brand.com.something-else.xyz" pattern
     const joinedSubs = subdomains.join('.');
     if (/(^|\.)(com|org|net|gov|edu|pk)(\.|$)/.test(joinedSubs)) {
       score += 12;
@@ -625,7 +608,6 @@ function analyzeUrlHeuristics(rawInput) {
     );
   }
 
-  // Flag triple consecutive identical letters in the domain name (e.g. "eee" in "freeelancer")
   const tripleMatch = sld.match(/([a-z])\1\1/i);
   if (tripleMatch && !isTrustedOfficial) {
     score += brandCheck.impersonation ? 15 : 26;
@@ -680,7 +662,6 @@ function analyzeUrlHeuristics(rawInput) {
     flags.push('Unusually long URL, which can obscure deceptive parameters.');
   }
 
-  // Check double URL-encoding and external redirects in query parameters
   let hasExternalRedirect = false;
   let externalRedirectTarget = '';
   for (const [paramName, paramValue] of parsed.searchParams.entries()) {
@@ -718,7 +699,6 @@ function analyzeUrlHeuristics(rawInput) {
     flags.push('Uses double URL-encoding (%25...) in query parameters, sometimes used to mask redirects or paths.');
   }
 
-  // Sensitive auth/lure keywords (skip penalizing verified official domains like real freelancer.com/login)
   if (!isTrustedOfficial) {
     const matchedKeywords = LURE_KEYWORDS.filter(
       (kw) => host.includes(kw) || pathOnly.includes(kw) || searchRaw.toLowerCase().includes(kw)
@@ -804,49 +784,65 @@ function normalizeResult(raw, fallbackScore = 0, fallbackFlags = [], targetType 
 }
 
 async function callGemini(apiKey, model, parts) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `Gemini HTTP ${response.status}`);
     }
-  );
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || `Gemini HTTP ${response.status}`);
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error('Empty Gemini response');
+    return text;
+  } finally {
+    clearTimeout(timeout);
   }
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('Empty Gemini response');
-  return text;
 }
 
 async function callGroq(groqKey, model, prompt) {
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${groqKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.2,
-    }),
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || `Groq HTTP ${response.status}`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.2,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `Groq HTTP ${response.status}`);
+    }
+    const text = data?.choices?.[0]?.message?.content;
+    if (!text) throw new Error('Empty Groq response');
+    return text;
+  } finally {
+    clearTimeout(timeout);
   }
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error('Empty Groq response');
-  return text;
 }
 
 export default async function handler(req, res) {
@@ -885,7 +881,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Spell out the hostname character-by-character so LLMs don't miss extra/swapped letters
       const spelledHost = heuristics.hostname
         ? heuristics.hostname.split('').join(' ')
         : 'N/A';
@@ -992,7 +987,6 @@ Optional User Context (where they received it): ${context || 'Not provided'}`;
         }
       }
 
-      // Passive heuristic-only fallback
       const fallbackResult = normalizeResult(
         {
           risk_score: heuristics.score,
@@ -1070,7 +1064,8 @@ Optional User Context: ${context || 'Not provided'}`;
       ];
 
       const errors = [];
-      const visionModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+      // Fast model first with 6s timeout so Vercel doesn't hang
+      const visionModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
       for (const key of uniqueGeminiKeys) {
         for (const model of visionModels) {
           try {

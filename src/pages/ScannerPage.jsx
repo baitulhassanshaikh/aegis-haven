@@ -22,7 +22,7 @@ function prepareImageForScan(file) {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const maxSide = 1024;
+        const maxSide = 768;
         let { width, height } = img;
         if (width > maxSide || height > maxSide) {
           const scale = Math.min(maxSide / width, maxSide / height);
@@ -33,7 +33,7 @@ function prepareImageForScan(file) {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
       };
       img.onerror = () => reject(new Error('Could not read image file.'));
       img.src = e.target.result;

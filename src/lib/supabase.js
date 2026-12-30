@@ -42,7 +42,7 @@ export async function createCase(form) {
     {
       case_id: id,
       sender: 'officer',
-      text: `Case ${id} open ho gaya hai. Aap yahan mazeed details ya screenshot directly bhej sakte hain.`,
+      text: `Case ${id} is now open. You can safely share more details or screenshots directly here.`,
     },
   ]);
 

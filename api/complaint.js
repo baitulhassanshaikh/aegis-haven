@@ -25,50 +25,64 @@ function cleanPlainText(raw = '') {
 }
 
 async function callGemini(apiKey, model, prompt) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 2048,
-        },
-      }),
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7500);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 4096,
+          },
+        }),
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `Gemini HTTP ${response.status}`);
     }
-  );
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || `Gemini HTTP ${response.status}`);
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error('Empty Gemini response');
+    return text;
+  } finally {
+    clearTimeout(timeout);
   }
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('Empty Gemini response');
-  return text;
 }
 
 async function callGroq(groqKey, model, prompt) {
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${groqKey}`,
-    },
-  body: JSON.stringify({
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7500);
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
         model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.2,
-        max_tokens: 2048,
+        max_tokens: 4096,
       }),
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || `Groq HTTP ${response.status}`);
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `Groq HTTP ${response.status}`);
+    }
+    const text = data?.choices?.[0]?.message?.content;
+    if (!text) throw new Error('Empty Groq response');
+    return text;
+  } finally {
+    clearTimeout(timeout);
   }
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error('Empty Groq response');
-  return text;
 }
 
 export default async function handler(req, res) {
@@ -187,41 +201,37 @@ export default async function handler(req, res) {
         ? `The Director / In-Charge, National Cyber Crime Reporting Unit (verify current FIA Cyber Crime / NCCIA office before filing), ${city}, Pakistan`
         : `The Cyber Crime Investigation Unit / Law Enforcement Authority, ${city}, ${country}`;
 
-    const prompt = `You are a legal-documentation assistant for Aegis Haven (an anonymous youth digital safety platform).
-Draft a formal, factual cybercrime complaint application in ${language}.
+    const prompt = `Draft a concise, formal cybercrime complaint application in ${language} (PLAIN TEXT ONLY — no ###, no **, no *, no ---, no HTML).
+Keep the entire draft under 450 words so all 6 sections finish completely.
 
-FORMATTING RULES (VERY IMPORTANT):
-- Output PLAIN TEXT ONLY.
-- Do NOT use Markdown symbols (no ###, no **, no *, no ---, no ***).
-- Do NOT use HTML tags (no <br>, no <b>).
-- Put each section heading on its own line in ALL CAPS numbered format exactly like this:
-  1. DATE AND ADDRESSEE
-  2. COMPLAINANT DETAILS
-  3. STATEMENT OF FACTS
-  4. DIGITAL EVIDENCE AVAILABLE
-  5. ACTION REQUESTED
-  6. DECLARATION AND SIGNATURE
-- Start with a single line beginning with "DISCLAIMER: " and then a single line beginning with "SUBJECT: ".
-- Use "• " for bullet items.
-- Use "________________________" (underscores) for signature lines.
+Use these exact numbered ALL CAPS headings:
+1. DATE AND ADDRESSEE
+2. COMPLAINANT DETAILS
+3. STATEMENT OF FACTS
+4. DIGITAL EVIDENCE AVAILABLE
+5. ACTION REQUESTED
+6. DECLARATION AND SIGNATURE
 
-STRICT ACCURACY & PRIVACY RULES:
-- Stick strictly to the Incident Summary and Chat Log below. Do NOT invent emotions (like fear/distress), extra incidents, motives, or facts not explicitly written in the inputs. If the chat log only contains brief test greetings like "hy", simply note that brief intake/connectivity messages were recorded.
-- Do NOT claim that Aegis Haven collects, archives, tracks, or can hand over IP addresses, device fingerprints, GPS data, or browsing/session logs. Aegis Haven is an anonymous portal that only retains the Case ID, report text, timestamps, chat transcript, and any user-uploaded screenshots.
-- Do NOT invent specific statutory section numbers, CNICs, phone numbers, emails, home addresses, or perpetrator names. Use clean bracketed blanks such as [Full Legal Name], [CNIC / National ID / B-Form Number], [Phone Number], [Complete Address], [Email Address].
-- Refer generally to applicable national cybercrime / electronic crimes laws rather than guessing specific sections.
+Start with:
+DISCLAIMER: AI-assisted draft prepared from anonymous Aegis Haven records. Must be reviewed and completed by the complainant, parent/guardian, or legal counsel before official filing.
+SUBJECT: Formal Cybercrime Complaint - Case Reference ${caseId}
+
+Rules:
+- Use "• " for bullets and "________________________" for signature lines.
+- Do NOT say Aegis Haven is filing "on behalf of" or legally representing the complainant. The Complainant / Parent/Guardian is filing the application.
+- Do NOT invent facts, emotions, statutory section numbers, CNICs, phone numbers, or IP/device logs (Aegis Haven is anonymous and stores only Case ID, report text, timestamps, chat transcript, and user-uploaded screenshots).
+- Use clean blanks like [Full Legal Name], [CNIC / B-Form Number], [Phone Number], [Complete Address], [Email Address].
 
 Target Authority:
 ${authorityHeader}
 
 Case Metadata:
-- Reference Case ID: ${caseId}
+- Case ID: ${caseId}
 - Reporter Alias / Age: ${alias} (Age: ${age})
-- Incident Category: ${category}
-- Urgency / Severity: ${urgency}
-- Reported Location: ${city}, ${country}
+- Category / Urgency: ${category} (${urgency})
+- Location: ${city}, ${country}
 - Date Reported: ${createdAt}
-- Attached Image/Screenshot Evidence Count: ${imageCount}
+- Attached Image Count: ${imageCount}
 
 Incident Summary:
 ${summary}

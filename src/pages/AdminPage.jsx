@@ -14,6 +14,8 @@ export default function AdminPage() {
   const [sending, setSending] = useState(false);
   const chatEndRef = useRef(null);
 
+  const getCaseId = (c) => c?.case_code || c?.id || '';
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -58,8 +60,10 @@ export default function AdminPage() {
     return () => clearInterval(t);
   }, [isAuth]);
 
+  const activeCaseId = getCaseId(selectedCase);
+
   useEffect(() => {
-    if (!isAuth || !selectedCase) return;
+    if (!isAuth || !activeCaseId) return;
 
     const loadMessages = async () => {
       const res = await fetch('/api/case', {
@@ -68,7 +72,8 @@ export default function AdminPage() {
         body: JSON.stringify({
           action: 'admin_get_messages',
           admin_password: password,
-          case_code: selectedCase.case_code,
+          case_id: activeCaseId,
+          case_code: activeCaseId,
         }),
       });
       const data = await res.json();
@@ -78,7 +83,7 @@ export default function AdminPage() {
     loadMessages();
     const t = setInterval(loadMessages, 3500);
     return () => clearInterval(t);
-  }, [isAuth, selectedCase?.case_code]);
+  }, [isAuth, activeCaseId]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -92,6 +97,7 @@ export default function AdminPage() {
         action: 'admin_update_status',
         admin_password: password,
         id: caseId,
+        case_id: caseId,
         status: newStatus,
       }),
     });
@@ -105,7 +111,7 @@ export default function AdminPage() {
 
   const sendReply = async (e) => {
     e.preventDefault();
-    if (!replyText.trim() || !selectedCase || sending) return;
+    if (!replyText.trim() || !activeCaseId || sending) return;
     setSending(true);
     const res = await fetch('/api/case', {
       method: 'POST',
@@ -113,7 +119,9 @@ export default function AdminPage() {
       body: JSON.stringify({
         action: 'admin_send_message',
         admin_password: password,
-        case_code: selectedCase.case_code,
+        case_id: activeCaseId,
+        case_code: activeCaseId,
+        text: replyText.trim(),
         message: replyText.trim(),
       }),
     });
@@ -136,7 +144,7 @@ export default function AdminPage() {
     : 0;
 
   const issueCounts = cases.reduce((acc, c) => {
-    const key = c.issue_type || 'Other';
+    const key = c.issue_type || c.category || 'Other';
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
@@ -144,12 +152,12 @@ export default function AdminPage() {
 
   const exportDatasetCSV = () => {
     const headers = [
-      'case_code', 'issue_type', 'urgency', 'status',
+      'case_id', 'issue_type', 'urgency', 'status',
       'age', 'city', 'country', 'description', 'created_at',
     ];
     const rows = cases.map((c) =>
       [
-        c.case_code, c.issue_type, c.urgency, c.status || 'New',
+        getCaseId(c), c.issue_type || c.category, c.urgency, c.status || 'New',
         c.age, c.city, c.country, (c.description || '').replace(/"/g, '""'), c.created_at,
       ]
         .map((val) => `"${val ?? ''}"`)
@@ -298,11 +306,12 @@ export default function AdminPage() {
 
             <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
               {filteredCases.map((c) => {
-                const isSelected = selectedCase?.id === c.id;
+                const cId = getCaseId(c);
+                const isSelected = activeCaseId === cId;
                 const isHigh = (c.urgency || '').toLowerCase().includes('high');
                 return (
                   <div
-                    key={c.id}
+                    key={cId}
                     onClick={() => setSelectedCase(c)}
                     className={`p-4 rounded-xl bg-white border cursor-pointer transition ${
                       isSelected
@@ -313,7 +322,7 @@ export default function AdminPage() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 bg-slate-900 text-teal-400 text-xs font-mono font-bold rounded">
-                          {c.case_code}
+                          {cId}
                         </span>
                         {isHigh && (
                           <span className="px-2 py-0.5 bg-rose-50 text-rose-600 text-xs font-bold rounded">
@@ -332,7 +341,7 @@ export default function AdminPage() {
                         <option value="Resolved">Resolved</option>
                       </select>
                     </div>
-                    <p className="font-bold text-slate-900 text-sm mt-2">{c.issue_type}</p>
+                    <p className="font-bold text-slate-900 text-sm mt-2">{c.issue_type || c.category}</p>
                     <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{c.description}</p>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-3">
                       <span>{c.name} (Age {c.age})</span>
@@ -347,14 +356,14 @@ export default function AdminPage() {
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[580px] overflow-hidden">
             <div className="bg-teal-800 text-white px-5 py-3.5 flex items-center justify-between">
               <div className="font-bold text-sm">
-                {selectedCase ? `Live Chat • ${selectedCase.case_code}` : 'Select a case to chat'}
+                {activeCaseId ? `Live Chat • ${activeCaseId}` : 'Select a case to chat'}
               </div>
               <span className="text-xs text-teal-200">Secure Server Sync</span>
             </div>
 
             <div className="flex-1 p-4 overflow-y-auto bg-[#EFEAE2] space-y-2.5">
               {messages.map((m) => {
-                const isOfficer = m.sender === 'officer';
+                const isOfficer = m.sender === 'officer' || m.sender === 'admin';
                 return (
                   <div key={m.id} className={`flex ${isOfficer ? 'justify-end' : 'justify-start'}`}>
                     <div
@@ -364,7 +373,16 @@ export default function AdminPage() {
                           : 'bg-white text-slate-900 rounded-tl-none'
                       }`}
                     >
-                      <p className="whitespace-pre-wrap">{m.message}</p>
+                      {m.image_data && (
+                        <img
+                          src={m.image_data}
+                          alt="Attachment"
+                          className="rounded-lg max-h-48 mb-1.5 object-cover"
+                        />
+                      )}
+                      {(m.text || m.message) && (
+                        <p className="whitespace-pre-wrap">{m.text || m.message}</p>
+                      )}
                       <p className="text-[10px] text-slate-400 text-right mt-1">
                         {new Date(m.created_at).toLocaleTimeString([], {
                           hour: '2-digit',
@@ -387,12 +405,12 @@ export default function AdminPage() {
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 placeholder="Type officer reply..."
-                disabled={!selectedCase}
+                disabled={!activeCaseId}
                 className="flex-1 px-4 py-2.5 rounded-full bg-white border border-slate-300 text-sm focus:outline-none focus:border-teal-600"
               />
               <button
                 type="submit"
-                disabled={!selectedCase || sending}
+                disabled={!activeCaseId || sending}
                 className="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold transition disabled:opacity-50"
               >
                 Send

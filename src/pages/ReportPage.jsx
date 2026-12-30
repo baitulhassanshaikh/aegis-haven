@@ -1,0 +1,355 @@
+import { useState, useEffect, useRef } from 'react';
+import {
+  CheckCircle2,
+  FileWarning,
+  EyeOff,
+  Copy,
+  Check,
+  CheckCheck,
+  Send,
+  Search,
+  ImagePlus,
+  X,
+} from 'lucide-react';
+import {
+  supabase,
+  createCase,
+  fetchCaseById,
+  fetchMessages,
+  sendCaseMessage,
+  compressImage,
+} from '../lib/supabase';
+
+export default function ReportPage() {
+  const [tab, setTab] = useState('new');
+  const [form, setForm] = useState({
+    name: '',
+    age: '',
+    category: 'Blackmail / Threats',
+    severity: 'HIGH RISK',
+    city: '',
+    country: 'Pakistan',
+    summary: '',
+  });
+
+  const [activeCase, setActiveCase] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [lookupId, setLookupId] = useState('');
+  const [lookupError, setLookupError] = useState('');
+  const [chatInput, setChatInput] = useState('');
+  const [pendingImg, setPendingImg] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const endRef = useRef(null);
+  const fileRef = useRef(null);
+
+  // Live Realtime Subscription (zero reload!)
+  useEffect(() => {
+    if (!activeCase) return;
+
+    fetchMessages(activeCase.id).then(setMessages).catch(() => {});
+
+    const channel = supabase
+      .channel(`chat-${activeCase.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'case_messages', filter: `case_id=eq.${activeCase.id}` },
+        (payload) => {
+          setMessages((prev) => (prev.some((m) => m.id === payload.new.id) ? prev : [...prev, payload.new]));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [activeCase]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const created = await createCase(form);
+      setActiveCase(created);
+      setForm({ name: '', age: '', category: 'Blackmail / Threats', severity: 'HIGH RISK', city: '', country: 'Pakistan', summary: '' });
+    } catch (err) {
+      alert('Database error: ' + err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleLookup = async (e) => {
+    e.preventDefault();
+    setLookupError('');
+    try {
+      const found = await fetchCaseById(lookupId);
+      if (!found) {
+        setLookupError('Case ID nahi mila. Sahi ID likhein (e.g. AEG-1234).');
+        return;
+      }
+      setActiveCase(found);
+    } catch {
+      setLookupError('Connection error. Internet ya Supabase keys check karein.');
+    }
+  };
+
+  const handlePickImage = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const compressed = await compressImage(file);
+    setPendingImg(compressed);
+    e.target.value = '';
+  };
+
+  const handleSendChat = async (e) => {
+    e.preventDefault();
+    if ((!chatInput.trim() && !pendingImg) || !activeCase || sending) return;
+    setSending(true);
+    try {
+      await sendCaseMessage(activeCase.id, 'youth', chatInput, pendingImg);
+      setChatInput('');
+      setPendingImg(null);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // WhatsApp-Style Live Chat View
+  if (activeCase) {
+    return (
+      <div className="min-h-[calc(100vh-4rem)] bg-slate-100 py-5 px-3 pb-24">
+        <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden flex flex-col h-[76vh]">
+          {/* WhatsApp-style Top Bar */}
+          <div className="bg-teal-700 text-white px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center font-bold text-sm">
+                <CheckCircle2 className="w-5 h-5 text-teal-200" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-sm">Safety Officer</span>
+                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-black/25 text-teal-100">
+                    {activeCase.id}
+                  </span>
+                </div>
+                <div className="text-[11px] text-teal-100 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  Live Private Chat • Status: {activeCase.status}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(activeCase.id);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer"
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? 'Copied' : 'Copy ID'}
+              </button>
+              <button
+                onClick={() => setActiveCase(null)}
+                className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+
+          {/* WhatsApp Chat Wallpaper Area */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#efeae2]">
+            {messages.map((m) => {
+              const isMe = m.sender === 'youth';
+              const time = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              return (
+                <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                  <div
+                    className={`max-w-[78%] rounded-xl px-3 py-2 shadow-xs text-sm ${
+                      isMe ? 'bg-[#d9fdd3] text-slate-900 rounded-tr-none' : 'bg-white text-slate-900 rounded-tl-none'
+                    }`}
+                  >
+                    {m.image_data && (
+                      <a href={m.image_data} target="_blank" rel="noreferrer">
+                        <img
+                          src={m.image_data}
+                          alt="Attachment"
+                          className="rounded-lg max-h-60 object-cover mb-1.5 border border-black/10"
+                        />
+                      </a>
+                    )}
+                    {m.text && <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>}
+                    <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-slate-500">
+                      <span>{time}</span>
+                      {isMe && <CheckCheck className="w-3.5 h-3.5 text-sky-500" />}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div ref={endRef} />
+          </div>
+
+          {/* Image Preview Bar */}
+          {pendingImg && (
+            <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center gap-3">
+              <img src={pendingImg} alt="Preview" className="w-12 h-12 rounded-lg object-cover border border-slate-300" />
+              <span className="text-xs text-slate-600 flex-1">Image ready to send</span>
+              <button onClick={() => setPendingImg(null)} className="p-1 text-slate-500 hover:text-rose-600 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Input Bar */}
+          <form onSubmit={handleSendChat} className="p-3 bg-[#f0f2f5] border-t border-slate-200 flex items-center gap-2">
+            <input ref={fileRef} type="file" accept="image/*" onChange={handlePickImage} className="hidden" />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              title="Send Screenshot / Photo"
+              className="p-2.5 rounded-full bg-white text-slate-600 hover:text-teal-700 border border-slate-200 cursor-pointer"
+            >
+              <ImagePlus className="w-5 h-5" />
+            </button>
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Type a message..."
+              className="flex-1 px-4 py-2.5 text-sm rounded-full border border-slate-300 bg-white focus:outline-none focus:border-teal-600"
+            />
+            <button
+              type="submit"
+              disabled={sending || (!chatInput.trim() && !pendingImg)}
+              className="p-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-40 cursor-pointer"
+            >
+              <Send className="w-5 h-5" />
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-[calc(100vh-4rem)] bg-slate-50/70 py-10 px-4 pb-24">
+      <div className="max-w-2xl mx-auto">
+        <div className="mb-6">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold mb-3">
+            <EyeOff className="w-3.5 h-3.5" /> Live Cross-Device Private Chat
+          </div>
+          <h1 className="text-2xl font-extrabold text-slate-950 tracking-tight">Incident Report</h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Submit a new report or enter your Case ID from any device to continue chatting live with a safety officer.
+          </p>
+        </div>
+
+        <div className="flex gap-2 mb-5">
+          <button
+            onClick={() => setTab('new')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === 'new' ? 'bg-slate-950 text-white' : 'bg-white border border-slate-200 text-slate-600'
+            }`}
+          >
+            New Report
+          </button>
+          <button
+            onClick={() => setTab('track')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === 'track' ? 'bg-slate-950 text-white' : 'bg-white border border-slate-200 text-slate-600'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" /> Open Existing Case Chat
+          </button>
+        </div>
+
+        {tab === 'track' ? (
+          <form onSubmit={handleLookup} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-700">Enter Your Case ID *</span>
+              <input
+                type="text"
+                required
+                value={lookupId}
+                onChange={(e) => setLookupId(e.target.value)}
+                placeholder="e.g. AEG-4821"
+                className="mt-1.5 w-full px-3.5 py-2.5 text-sm font-mono uppercase rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500"
+              />
+            </label>
+            {lookupError && <p className="text-xs text-rose-600">{lookupError}</p>}
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold cursor-pointer"
+            >
+              Open Live Chat
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 md:p-7 shadow-sm space-y-5">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Name or Nickname *</span>
+                <input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Enter your name or nickname" className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500" />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Age *</span>
+                <input type="number" required min="5" max="99" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value })} placeholder="e.g. 15" className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500" />
+              </label>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Issue Type *</span>
+                <select required value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-white">
+                  <option>Blackmail / Threats</option>
+                  <option>Online Scam / OTP Fraud</option>
+                  <option>Harassment / Bullying</option>
+                  <option>Privacy / Photo Leak</option>
+                  <option>Unsafe Meetup / Stranger</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Urgency Level *</span>
+                <select required value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })} className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-white">
+                  <option value="HIGH RISK">High Risk (Urgent)</option>
+                  <option value="CAUTION">Caution</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">City *</span>
+                <input type="text" required value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="e.g. Hyderabad, Karachi" className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300" />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">Country *</span>
+                <input type="text" required value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300" />
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-700">What happened? *</span>
+              <textarea required rows={4} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} placeholder="Write details safely..." className="mt-1.5 w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300" />
+            </label>
+
+            <button type="submit" disabled={submitting} className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-sm font-semibold transition cursor-pointer disabled:opacity-50">
+              <FileWarning className="w-4 h-4 text-teal-400" />
+              {submitting ? 'Creating Case...' : 'Submit & Open Live Officer Chat'}
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

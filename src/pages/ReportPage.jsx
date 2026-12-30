@@ -48,7 +48,7 @@ export default function ReportPage() {
   const [savedCases, setSavedCases] = useState(loadSavedCases);
   const [activeCase, setActiveCase] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [lookupId, setLookupId] = useState('');
+  const [lookupId, setLookupId] = useState(() => loadSavedCases()[0]?.id || '');
   const [lookupError, setLookupError] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [pendingImg, setPendingImg] = useState(null);
@@ -60,6 +60,7 @@ export default function ReportPage() {
 
   const rememberCase = (caseObj) => {
     if (!caseObj?.id) return;
+    setLookupId(caseObj.id);
     setSavedCases((prev) => {
       const filtered = prev.filter((c) => c.id !== caseObj.id);
       const updated = [
@@ -83,6 +84,9 @@ export default function ReportPage() {
       try {
         localStorage.setItem(SAVED_CASES_KEY, JSON.stringify(updated));
       } catch {}
+      if (lookupId === idToRemove) {
+        setLookupId(updated[0]?.id || '');
+      }
       return updated;
     });
   };

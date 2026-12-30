@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
+import { Scale } from 'lucide-react';
+import ComplaintModal from '../components/ComplaintModal';
 
 export default function AdminPage() {
   const [isAuth, setIsAuth] = useState(false);
@@ -12,9 +14,13 @@ export default function AdminPage() {
   const [messages, setMessages] = useState([]);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [showComplaint, setShowComplaint] = useState(false);
   const chatEndRef = useRef(null);
 
   const getCaseId = (c) => c?.case_code || c?.id || '';
+  const getUrgency = (c) => c?.urgency || c?.severity || '';
+  const getIssue = (c) => c?.issue_type || c?.category || 'Other';
+  const getDescription = (c) => c?.description || c?.summary || '';
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -64,6 +70,8 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!isAuth || !activeCaseId) return;
+
+    setMessages([]);
 
     const loadMessages = async () => {
       const res = await fetch('/api/case', {
@@ -137,14 +145,14 @@ export default function AdminPage() {
   const activeCases = cases.filter((c) => c.status !== 'Resolved').length;
   const inactiveCases = cases.filter((c) => c.status === 'Resolved').length;
   const highRiskCases = cases.filter((c) =>
-    (c.urgency || '').toLowerCase().includes('high')
+    getUrgency(c).toLowerCase().includes('high')
   ).length;
   const avgAge = totalCases
     ? (cases.reduce((sum, c) => sum + (Number(c.age) || 0), 0) / totalCases).toFixed(1)
     : 0;
 
   const issueCounts = cases.reduce((acc, c) => {
-    const key = c.issue_type || c.category || 'Other';
+    const key = getIssue(c);
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
@@ -157,8 +165,8 @@ export default function AdminPage() {
     ];
     const rows = cases.map((c) =>
       [
-        getCaseId(c), c.issue_type || c.category, c.urgency, c.status || 'New',
-        c.age, c.city, c.country, (c.description || '').replace(/"/g, '""'), c.created_at,
+        getCaseId(c), getIssue(c), getUrgency(c), c.status || 'New',
+        c.age, c.city, c.country, getDescription(c).replace(/"/g, '""'), c.created_at,
       ]
         .map((val) => `"${val ?? ''}"`)
         .join(',')
@@ -203,7 +211,7 @@ export default function AdminPage() {
           {authError && <p className="text-xs text-rose-400">{authError}</p>}
           <button
             type="submit"
-            className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-lg text-sm transition"
+            className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-lg text-sm transition cursor-pointer"
           >
             Unlock Dashboard
           </button>
@@ -225,13 +233,13 @@ export default function AdminPage() {
         <div className="flex items-center gap-3">
           <button
             onClick={exportDatasetCSV}
-            className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold rounded-lg transition"
+            className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
           >
             Export CSV (Data Science)
           </button>
           <button
             onClick={() => setIsAuth(false)}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm rounded-lg transition"
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm rounded-lg transition cursor-pointer"
           >
             Lock Panel
           </button>
@@ -293,7 +301,7 @@ export default function AdminPage() {
                 <button
                   key={tab}
                   onClick={() => setFilter(tab)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     filter === tab
                       ? 'bg-slate-900 text-white'
                       : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -308,7 +316,7 @@ export default function AdminPage() {
               {filteredCases.map((c) => {
                 const cId = getCaseId(c);
                 const isSelected = activeCaseId === cId;
-                const isHigh = (c.urgency || '').toLowerCase().includes('high');
+                const isHigh = getUrgency(c).toLowerCase().includes('high');
                 return (
                   <div
                     key={cId}
@@ -341,8 +349,8 @@ export default function AdminPage() {
                         <option value="Resolved">Resolved</option>
                       </select>
                     </div>
-                    <p className="font-bold text-slate-900 text-sm mt-2">{c.issue_type || c.category}</p>
-                    <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{c.description}</p>
+                    <p className="font-bold text-slate-900 text-sm mt-2">{getIssue(c)}</p>
+                    <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{getDescription(c)}</p>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-3">
                       <span>{c.name} (Age {c.age})</span>
                       <span>{c.city}, {c.country}</span>
@@ -354,11 +362,23 @@ export default function AdminPage() {
           </div>
 
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[580px] overflow-hidden">
-            <div className="bg-teal-800 text-white px-5 py-3.5 flex items-center justify-between">
-              <div className="font-bold text-sm">
-                {activeCaseId ? `Live Chat • ${activeCaseId}` : 'Select a case to chat'}
+            <div className="bg-teal-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-sm">
+                  {activeCaseId ? `Live Chat • ${activeCaseId}` : 'Select a case to chat'}
+                </div>
+                <span className="text-[11px] text-teal-200">Secure Server Sync</span>
               </div>
-              <span className="text-xs text-teal-200">Secure Server Sync</span>
+
+              <button
+                type="button"
+                disabled={!activeCaseId}
+                onClick={() => setShowComplaint(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition disabled:opacity-40 cursor-pointer"
+              >
+                <Scale className="w-3.5 h-3.5 text-teal-200" />
+                Legal Complaint PDF
+              </button>
             </div>
 
             <div className="flex-1 p-4 overflow-y-auto bg-[#EFEAE2] space-y-2.5">
@@ -411,7 +431,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={!activeCaseId || sending}
-                className="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold transition disabled:opacity-50"
+                className="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold transition disabled:opacity-50 cursor-pointer"
               >
                 Send
               </button>
@@ -419,6 +439,16 @@ export default function AdminPage() {
           </div>
         </div>
       </main>
+
+      <ComplaintModal
+        isOpen={showComplaint}
+        onClose={() => setShowComplaint(false)}
+        caseId={activeCaseId}
+        adminPassword={password}
+        caseData={selectedCase}
+        messages={messages}
+        isAdmin={true}
+      />
     </div>
   );
 }

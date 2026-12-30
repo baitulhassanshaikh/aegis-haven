@@ -12,6 +12,7 @@ import {
   X,
   Clock,
   Trash2,
+  Scale,
 } from 'lucide-react';
 import {
   supabase,
@@ -21,6 +22,7 @@ import {
   sendCaseMessage,
   compressImage,
 } from '../lib/supabase';
+import ComplaintModal from '../components/ComplaintModal';
 
 const SAVED_CASES_KEY = 'aegis_saved_cases_v1';
 
@@ -55,6 +57,7 @@ export default function ReportPage() {
   const [sending, setSending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showComplaint, setShowComplaint] = useState(false);
   const endRef = useRef(null);
   const fileRef = useRef(null);
 
@@ -197,7 +200,7 @@ export default function ReportPage() {
       <div className="min-h-[calc(100vh-4rem)] bg-slate-100 py-5 px-3 pb-24">
         <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden flex flex-col h-[76vh]">
           {/* WhatsApp-style Top Bar */}
-          <div className="bg-teal-700 text-white px-4 py-3 flex items-center justify-between gap-3">
+          <div className="bg-teal-700 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center font-bold text-sm">
                 <CheckCircle2 className="w-5 h-5 text-teal-200" />
@@ -218,6 +221,15 @@ export default function ReportPage() {
 
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
+                onClick={() => setShowComplaint(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900/40 hover:bg-slate-900/60 text-xs font-semibold cursor-pointer"
+              >
+                <Scale className="w-3.5 h-3.5 text-teal-200" />
+                Legal Draft
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   navigator.clipboard.writeText(activeCase.id);
                   setCopied(true);
@@ -229,6 +241,7 @@ export default function ReportPage() {
                 {copied ? 'Copied' : 'Copy ID'}
               </button>
               <button
+                type="button"
                 onClick={() => setActiveCase(null)}
                 className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer"
               >
@@ -313,6 +326,15 @@ export default function ReportPage() {
             </button>
           </form>
         </div>
+
+        <ComplaintModal
+          isOpen={showComplaint}
+          onClose={() => setShowComplaint(false)}
+          caseId={activeCase.id}
+          caseData={activeCase}
+          messages={messages}
+          isAdmin={false}
+        />
       </div>
     );
   }
@@ -417,7 +439,7 @@ export default function ReportPage() {
             )}
 
             <p className="text-xs text-slate-500 px-1">
-              Forgot your Case ID on a new device? Because Aegis Haven is 100% anonymous and never collects emails or phone numbers, lost IDs cannot be recovered — simply submit a{' '}
+              Forgot your Case ID on a new device? Because Aegis Haven is anonymous and does not collect emails or phone numbers, lost IDs cannot be recovered — simply submit a{' '}
               <button type="button" onClick={() => setTab('new')} className="text-teal-700 font-semibold underline cursor-pointer">
                 New Report
               </button>

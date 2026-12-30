@@ -4,6 +4,7 @@ import HomePage from './pages/HomePage';
 import CompanionPage from './pages/CompanionPage';
 import ExtensionPage from './pages/ExtensionPage';
 import ReportPage from './pages/ReportPage';
+import RulesPage from './pages/RulesPage';
 import VaultPage from './pages/VaultPage';
 import HelpPage from './pages/HelpPage';
 import AdminPage from './pages/AdminPage';
@@ -20,6 +21,7 @@ function AppLayout() {
         <Route path="/companion" element={<CompanionPage />} />
         <Route path="/extension" element={<ExtensionPage />} />
         <Route path="/report" element={<ReportPage />} />
+        <Route path="/rules" element={<RulesPage />} />
         <Route path="/vault" element={<VaultPage />} />
         <Route path="/help" element={<HelpPage />} />
         <Route path="/admin" element={<AdminPage />} />

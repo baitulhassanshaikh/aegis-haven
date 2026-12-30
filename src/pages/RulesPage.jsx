@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
   ShieldCheck,
-  Chrome,
+  Globe,
   ScanSearch,
   Siren,
   Scale,
@@ -41,7 +41,7 @@ export default function RulesPage() {
 
   const features = [
     {
-      Icon: Chrome,
+     Icon: Globe,
       color: 'text-teal-700 bg-teal-50 border-teal-200',
       title: 'Aegis Firewall (Chrome Extension)',
       badge: 'Real-Time Guard',

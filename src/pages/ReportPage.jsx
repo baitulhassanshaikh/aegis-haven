@@ -13,6 +13,7 @@ import {
   Clock,
   Trash2,
   Scale,
+  Siren,
 } from 'lucide-react';
 import {
   supabase,
@@ -193,7 +194,27 @@ export default function ReportPage() {
       setSending(false);
     }
   };
-
+const handleTriggerSOS = async () => {
+    if (!activeCase || sending) return;
+    setSending(true);
+    try {
+      await sendCaseMessage(
+        activeCase.id,
+        'youth',
+        `[SOS ALERT] Urgent help requested for Case ${activeCase.id}. Please respond immediately.`
+      );
+      await supabase
+        .from('cases')
+        .update({ severity: 'HIGH RISK', status: 'New' })
+        .eq('id', activeCase.id);
+      const fresh = await fetchMessages(activeCase.id);
+      setMessages(fresh);
+    } catch (err) {
+      alert('Could not send SOS alert: ' + err.message);
+    } finally {
+      setSending(false);
+    }
+  };
   // WhatsApp-Style Live Chat View
   if (activeCase) {
     return (
@@ -228,6 +249,15 @@ export default function ReportPage() {
                 <Scale className="w-3.5 h-3.5 text-teal-200" />
                 Legal Draft
               </button>
+              <button
+  type="button"
+  onClick={handleTriggerSOS}
+  disabled={sending}
+  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold animate-pulse cursor-pointer disabled:opacity-50"
+>
+  <Siren className="w-3.5 h-3.5" />
+  SOS
+</button>
               <button
                 type="button"
                 onClick={() => {

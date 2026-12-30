@@ -15,12 +15,32 @@ export default function AdminPage() {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [showComplaint, setShowComplaint] = useState(false);
+
+  const [sosAlert, setSosAlert] = useState(null);
+  const dismissedSosRef = useRef(new Set());
   const chatEndRef = useRef(null);
 
   const getCaseId = (c) => c?.case_code || c?.id || '';
   const getUrgency = (c) => c?.urgency || c?.severity || '';
   const getIssue = (c) => c?.issue_type || c?.category || 'Other';
   const getDescription = (c) => c?.description || c?.summary || '';
+
+  const playAlertBeep = () => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.35);
+    } catch {
+      // Browser autoplay restriction ignored safely
+    }
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -65,6 +85,27 @@ export default function AdminPage() {
     const t = setInterval(fetchCases, 6000);
     return () => clearInterval(t);
   }, [isAuth]);
+
+  // Trigger real-time SOS banner + beep for new HIGH RISK cases
+  useEffect(() => {
+    if (!isAuth) return;
+    const highCase = cases.find((c) => {
+      const cId = getCaseId(c);
+      return (
+        getUrgency(c).toLowerCase().includes('high') &&
+        (c.status || 'New') === 'New' &&
+        !dismissedSosRef.current.has(cId)
+      );
+    });
+
+    if (highCase) {
+      const cId = getCaseId(highCase);
+      if (sosAlert?.id !== cId) {
+        setSosAlert({ id: cId, issue: getIssue(highCase) });
+        playAlertBeep();
+      }
+    }
+  }, [isAuth, cases]);
 
   const activeCaseId = getCaseId(selectedCase);
 
@@ -139,6 +180,11 @@ export default function AdminPage() {
       setReplyText('');
     }
     setSending(false);
+  };
+
+  const dismissSos = (id) => {
+    if (id) dismissedSosRef.current.add(id);
+    setSosAlert(null);
   };
 
   const totalCases = cases.length;
@@ -245,6 +291,37 @@ export default function AdminPage() {
           </button>
         </div>
       </header>
+
+      {/* Real-time SOS Alert Banner */}
+      {sosAlert && (
+        <div className="bg-rose-600 text-white px-6 py-3 flex flex-wrap items-center justify-between gap-3 animate-pulse shadow-lg">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <span>URGENT SOS / HIGH-RISK CASE:</span>
+            <span className="font-mono bg-white/20 px-2 py-0.5 rounded">{sosAlert.id}</span>
+            <span className="font-normal text-rose-100">({sosAlert.issue})</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const match = cases.find((c) => getCaseId(c) === sosAlert.id);
+                if (match) setSelectedCase(match);
+                dismissSos(sosAlert.id);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white text-rose-700 text-xs font-bold hover:bg-rose-50 cursor-pointer"
+            >
+              Open Live Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => dismissSos(sosAlert.id)}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-800/60 hover:bg-rose-800 text-xs font-semibold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-7xl mx-auto p-6 space-y-6">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

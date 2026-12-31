@@ -64,7 +64,7 @@ export default function AdminPage() {
     }
   };
 
-  const fetchCases = async () => {
+const fetchCases = async () => {
     const res = await fetch('/api/case', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -73,8 +73,8 @@ export default function AdminPage() {
     const data = await res.json();
     if (res.ok && data.cases) {
       setCases(data.cases);
-      if (!selectedCase && data.cases.length > 0) {
-        setSelectedCase(data.cases[0]);
+      if (data.cases.length > 0) {
+        setSelectedCase((prev) => prev || data.cases[0]);
       }
     }
   };
@@ -459,6 +459,16 @@ export default function AdminPage() {
             </div>
 
             <div className="flex-1 p-4 overflow-y-auto bg-[#EFEAE2] space-y-2.5">
+              {selectedCase && getDescription(selectedCase) && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-slate-800 shadow-xs space-y-1">
+                  <p className="font-bold text-amber-800 uppercase tracking-wide text-[10px]">
+                    Incident Details (What Happened)
+                  </p>
+                  <p className="whitespace-pre-wrap leading-relaxed">
+                    {getDescription(selectedCase)}
+                  </p>
+                </div>
+              )}
               {messages.map((m) => {
                 const isOfficer = m.sender === 'officer' || m.sender === 'admin';
                 return (

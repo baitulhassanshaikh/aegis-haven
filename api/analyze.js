@@ -12,40 +12,20 @@ function extractJsonObject(text = '') {
 }
 
 function quickHeuristicCheck(text = '') {
-  const lower = text.toLowerCase();
   const signals = [];
   let score = 0;
 
   const rules = [
-    {
-      pattern: /(don'?t tell|secret|kisi ko mat|mat batana|keep it between us|hide from)/i,
-      label: 'Secrecy / isolation pressure',
-      points: 35,
-    },
-    {
-      pattern: /(meet alone|akele milo|come alone|private place|don'?t bring anyone)/i,
-      label: 'Pressure to meet privately / alone',
-      points: 40,
-    },
-    {
-      pattern: /(leak|post your|viral|blackmail|send photo|send pic|nude|video call)/i,
-      label: 'Threat, extortion, or inappropriate media request',
-      points: 45,
-    },
-    {
-      pattern: /(otp|password|pin|verification code|send money|easypaisa|jazzcash|gift card)/i,
-      label: 'Financial / credential harvesting attempt',
-      points: 30,
-    },
-    {
-      pattern: /(trust me|nobody understands you|only i care|send me a selfie|how old are you)/i,
-      label: 'Emotional manipulation / boundary testing',
-      points: 20,
-    },
+    { pattern: /(\+92|0)3[0-9]{2}[-\s]?[0-9]{7}\b/, label: 'Phone number leak', points: 70 },
+    { pattern: /\b\d{5}-\d{7}-\d\b/, label: 'CNIC / National ID leak', points: 85 },
+    { pattern: /(don'?t tell|secret|kisi ko mat|mat batana|keep it between us|hide from)/i, label: 'Secrecy / isolation pressure', points: 40 },
+    { pattern: /(meet alone|akele milo|come alone|private place)/i, label: 'Pressure to meet alone', points: 45 },
+    { pattern: /(leak|post your|viral|blackmail|send photo|send pic|nude|video call)/i, label: 'Threat / extortion / explicit request', points: 50 },
+    { pattern: /(otp|password|pin|verification code|send money|easypaisa|jazzcash|gift card)/i, label: 'OTP / financial scam attempt', points: 40 },
   ];
 
   for (const r of rules) {
-    if (r.pattern.test(lower)) {
+    if (r.pattern.test(text)) {
       signals.push(r.label);
       score += r.points;
     }
@@ -54,12 +34,40 @@ function quickHeuristicCheck(text = '') {
   return { score: Math.min(95, score), signals };
 }
 
-async function callGemini(apiKey, model, prompt) {
+async function callGroq(groqKey, prompt) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: 'llama-3.1-8b-instant',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data?.error?.message || `Groq HTTP ${response.status}`);
+    const text = data?.choices?.[0]?.message?.content;
+    if (!text) throw new Error('Empty Groq response');
+    return text;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function callGemini(apiKey, prompt) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,14 +75,14 @@ async function callGemini(apiKey, model, prompt) {
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
-            temperature: 0.15,
+            temperature: 0.1,
             responseMimeType: 'application/json',
           },
         }),
       }
     );
     const data = await response.json();
-    if (!response.ok) throw new Error(data?.error?.message || `HTTP ${response.status}`);
+    if (!response.ok) throw new Error(data?.error?.message || `Gemini HTTP ${response.status}`);
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) throw new Error('Empty Gemini response');
     return text;
@@ -84,7 +92,6 @@ async function callGemini(apiKey, model, prompt) {
 }
 
 export default async function handler(req, res) {
-  // CORS headers for Chrome Extension (Aegis Firewall)
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -107,59 +114,77 @@ export default async function handler(req, res) {
 
     const heuristic = quickHeuristicCheck(combinedText);
 
-    const rawKeys = [
-      ...(process.env.GEMINI_API_KEYS || '').split(','),
-      process.env.GEMINI_API_KEY || '',
-    ]
-      .map((k) => k.trim())
-      .filter(Boolean);
-    const uniqueKeys = [...new Set(rawKeys)];
+    const prompt = `You are a real-time youth digital safety AI for Aegis Haven.
+Analyze the chat snippet in ANY language (English, Roman Urdu, Urdu, Hindi, slang, typos) for:
+- Personal info leaks (phone numbers, CNIC, OTPs, passwords, home/school addresses)
+- Grooming, secrecy pressure, unsafe meetup requests, blackmail, threats
+- Cyberbullying, harassment, abusive/insulting language
+- Phishing links or financial scams
 
-    const prompt = `You are a youth online safety AI for Aegis Haven / Aegis Firewall.
-Analyze these recent chat messages for grooming, emotional manipulation, secrecy pressure, threats/blackmail, unsafe meetup pressure, or OTP/financial scams (in English, Urdu, or Roman Urdu).
-
-Return ONLY a valid JSON object:
+Return ONLY valid JSON:
 {
   "risk_score": 0,
   "verdict": "SAFE" | "CAUTION" | "DANGER",
-  "category": "Normal" | "Grooming" | "Blackmail / Threat" | "Manipulation" | "Scam / OTP",
-  "reason": "1-2 short sentences in simple English explaining why this is safe or risky.",
-  "signals": ["up to 3 short red flags found, or empty array if safe"]
+  "category": "Normal" | "Privacy Leak" | "Harassment / Bullying" | "Grooming" | "Blackmail / Threat" | "Scam / OTP",
+  "reason": "1 short calm sentence explaining why it is safe or risky.",
+  "signals": ["up to 3 short red flags, or empty array if safe"]
 }
 
 Chat Snippet:
 ${combinedText}`;
 
-    for (const key of uniqueKeys) {
+    const formatResponse = (parsed, provider) => {
+      const score = Math.max(heuristic.score, Math.min(100, Math.round(Number(parsed.risk_score) || 0)));
+      const verdict = score >= 65 ? 'DANGER' : score >= 30 ? 'CAUTION' : 'SAFE';
+      return {
+        risk_score: score,
+        verdict,
+        category: parsed.category || (score >= 30 ? 'Safety Alert' : 'Normal'),
+        reason: parsed.reason || 'Message analyzed.',
+        signals: [...new Set([...heuristic.signals, ...(parsed.signals || [])])].slice(0, 4),
+        ai_used: true,
+        provider,
+      };
+    };
+
+    // 1. Groq First (Ultra-fast ~300ms)
+    const groqKey = (process.env.GROQ_API_KEY || '').trim();
+    if (groqKey) {
       try {
-        const raw = await callGemini(key, 'gemini-3.5-flash-lite', prompt);
-        const parsed = extractJsonObject(raw);
-        const score = Math.max(heuristic.score, Math.min(100, Math.round(Number(parsed.risk_score) || 0)));
-        const verdict = score >= 65 ? 'DANGER' : score >= 30 ? 'CAUTION' : 'SAFE';
-        return res.status(200).json({
-          risk_score: score,
-          verdict,
-          category: parsed.category || 'Normal',
-          reason: parsed.reason || 'Conversation tone analyzed.',
-          signals: [...new Set([...heuristic.signals, ...(parsed.signals || [])])].slice(0, 4),
-          ai_used: true,
-        });
+        const raw = await callGroq(groqKey, prompt);
+        return res.status(200).json(formatResponse(extractJsonObject(raw), 'groq'));
+      } catch {
+        // fallback to Gemini keys
+      }
+    }
+
+    // 2. 3-Key Gemini Automatic Failover
+    const rawKeys = [
+      ...(process.env.GEMINI_API_KEYS || '').split(','),
+      process.env.GEMINI_API_KEY || '',
+    ].map((k) => k.trim()).filter(Boolean);
+
+    for (const key of [...new Set(rawKeys)]) {
+      try {
+        const raw = await callGemini(key, prompt);
+        return res.status(200).json(formatResponse(extractJsonObject(raw), 'gemini'));
       } catch {
         // try next key
       }
     }
 
-    // Heuristic fallback if AI keys are busy
+    // 3. Heuristic fallback
     const verdict = heuristic.score >= 65 ? 'DANGER' : heuristic.score >= 30 ? 'CAUTION' : 'SAFE';
     return res.status(200).json({
       risk_score: heuristic.score,
       verdict,
-      category: heuristic.score >= 30 ? 'Manipulation / Scam' : 'Normal',
+      category: heuristic.score >= 30 ? 'Safety Alert' : 'Normal',
       reason: heuristic.signals.length
-        ? 'Potential manipulation or safety red flags detected in this message.'
-        : 'No strong manipulation or scam patterns detected.',
+        ? `Detected: ${heuristic.signals.join(', ')}.`
+        : 'No obvious safety red flags detected.',
       signals: heuristic.signals,
       ai_used: false,
+      provider: 'heuristic',
     });
   } catch {
     return res.status(500).json({ error: 'Analysis failed.' });
